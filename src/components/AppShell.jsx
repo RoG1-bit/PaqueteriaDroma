@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Archive,
@@ -5,11 +6,15 @@ import {
   ClipboardCheck,
   LogOut,
   Package,
+  RefreshCw,
+  RotateCcw,
   ScanBarcode,
   ShieldCheck,
   Truck,
+  Warehouse,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { resetDemoData } from '../services/demoStore';
 import OfflineBanner from './OfflineBanner';
 
 const DRIVER_NAV = [
@@ -20,19 +25,41 @@ const DRIVER_NAV = [
 
 const ADMIN_NAV = [
   { to: '/admin/forza', label: 'Panel Forza', icon: ShieldCheck },
+  { to: '/admin/custodia', label: 'Custodia', icon: Warehouse },
   { to: '/admin/cuadre', label: 'Cuadre Diario', icon: CheckCircle2 },
   { to: '/admin/respaldo', label: 'Respaldo', icon: Archive },
 ];
 
 export default function AppShell({ children }) {
-  const { profile, isAdmin, demoMode, logout } = useAuth();
+  const { profile, isAdmin, demoMode, logout, switchDemoRole } = useAuth();
   const navigate = useNavigate();
+  const [resettingDemo, setResettingDemo] = useState(false);
 
   const navItems = isAdmin ? ADMIN_NAV : DRIVER_NAV;
 
   async function handleLogout() {
     await logout();
     navigate('/login', { replace: true });
+  }
+
+  function handleSwitchRole() {
+    const nextRole = switchDemoRole();
+    if (nextRole) {
+      navigate(nextRole === 'admin' ? '/admin/forza' : '/driver/salida', {
+        replace: true,
+      });
+    }
+  }
+
+  async function handleResetDemo() {
+    setResettingDemo(true);
+    try {
+      await resetDemoData();
+      window.location.reload();
+    } catch (err) {
+      console.error('Error reiniciando datos demo:', err);
+      setResettingDemo(false);
+    }
   }
 
   return (
@@ -92,12 +119,30 @@ export default function AppShell({ children }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-5 md:pb-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-3.5 md:pb-8">
         {demoMode && (
-          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
-            Estás en <strong>modo vista previa</strong> sin conexión a Firebase. Para
-            operación real, copia <code>.env.example</code> a <code>.env</code> y agrega
-            tus credenciales.
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] text-amber-900">
+            <span className="font-semibold">Demo local</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleSwitchRole}
+                className="flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 transition hover:bg-amber-100"
+              >
+                <RefreshCw className="h-3 w-3" />
+                {isAdmin ? 'Cambiar a Conductor' : 'Cambiar a Admin'}
+              </button>
+              <button
+                type="button"
+                disabled={resettingDemo}
+                onClick={handleResetDemo}
+                title="Reiniciar datos demo"
+                className="flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-950 transition hover:bg-amber-200 disabled:opacity-60"
+              >
+                <RotateCcw className={`h-3 w-3 ${resettingDemo ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Reiniciar</span>
+              </button>
+            </div>
           </div>
         )}
         {children}
@@ -109,7 +154,9 @@ export default function AppShell({ children }) {
           isAdmin ? 'md:hidden' : ''
         }`}
       >
-        <div className="mx-auto grid max-w-xl grid-cols-3">
+        <div
+          className={`mx-auto grid max-w-xl ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'}`}
+        >
           {navItems.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}

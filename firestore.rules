@@ -25,9 +25,16 @@ service cloud.firestore {
       allow create: if isSignedIn() && !exists(/databases/$(database)/documents/paquetes/$(guiaId));
 
       allow update: if isAdmin() || (
-        isSignedIn() &&
-        resource.data.conductorId == request.auth.uid &&
-        resource.data.estado != 'LIQUIDADO_FORZA'
+        isSignedIn() && (
+          (
+            resource.data.conductorId == request.auth.uid &&
+            resource.data.estado != 'LIQUIDADO_FORZA'
+          ) || (
+            resource.data.estado in ['EN_BODEGA', 'DEVUELTO'] &&
+            request.resource.data.estado == 'EN_RUTA' &&
+            request.resource.data.conductorId == request.auth.uid
+          )
+        )
       );
 
       allow delete: if isAdmin();

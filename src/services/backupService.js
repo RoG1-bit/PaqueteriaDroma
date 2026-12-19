@@ -35,6 +35,8 @@ export function buildCsvContent(paquetes = []) {
     'proveedor',
     'estado',
     'conductor',
+    'custodio_actual',
+    'intentos',
     'receptor',
     'fecha_operacion',
     'fecha_entrega',
@@ -57,13 +59,15 @@ export function buildCsvContent(paquetes = []) {
       pkg.proveedor || '',
       pkg.estado || '',
       pkg.conductorNombre || pkg.conductorId || '',
+      pkg.custodioActualNombre || '',
+      pkg.intentos || 1,
       pkg.receptorNombre || '',
       pkg.fechaOperacion || '',
       pkg.fechaEntregaISO || '',
       lat,
       lng,
       mapsUrl,
-      pkg.motivoDevolucion || '',
+      pkg.motivoDevolucion || pkg.motivoCustodia || '',
     ]
       .map(escapeCsvCell)
       .join(',');

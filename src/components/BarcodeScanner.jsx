@@ -175,56 +175,53 @@ export default function BarcodeScanner({
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ScanBarcode className="h-5 w-5 text-blue-600" />
-          <span className="text-sm font-semibold text-slate-900">{label}</span>
+    <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+      {isScanning ? (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ScanBarcode className="h-4 w-4 text-blue-600" />
+            <span className="text-xs font-semibold text-slate-900">{label}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {torchSupported && (
+              <button
+                type="button"
+                onClick={toggleTorch}
+                className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                  torchOn
+                    ? 'border-amber-400 bg-amber-100 text-amber-900'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                <Flashlight className="h-3.5 w-3.5" />
+                Luz
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={stopScanner}
+              className="flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700"
+            >
+              <CameraOff className="h-3.5 w-3.5" />
+              Cerrar
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={startScanner}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.99]"
+        >
+          <Camera className="h-5 w-5" />
+          Activar cámara
           {burstMode && (
-            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+            <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-semibold">
               Ráfaga
             </span>
           )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isScanning && torchSupported && (
-            <button
-              type="button"
-              onClick={toggleTorch}
-              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-                torchOn
-                  ? 'border-amber-400 bg-amber-100 text-amber-900'
-                  : 'border-slate-300 bg-white text-slate-700'
-              }`}
-            >
-              <Flashlight className="h-3.5 w-3.5" />
-              Luz
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={isScanning ? stopScanner : startScanner}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition ${
-              isScanning
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-blue-600 hover:bg-blue-700'
-            }`}
-          >
-            {isScanning ? (
-              <>
-                <CameraOff className="h-4 w-4" />
-                Detener cámara
-              </>
-            ) : (
-              <>
-                <Camera className="h-4 w-4" />
-                Activar cámara
-              </>
-            )}
-          </button>
-        </div>
-      </div>
+        </button>
+      )}
 
       <div
         id={containerId}
@@ -233,30 +230,20 @@ export default function BarcodeScanner({
         }`}
       />
 
-      {!isScanning && (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center">
-          <Camera className="mb-2 h-7 w-7 text-slate-400" />
-          <p className="text-xs text-slate-600">
-            Presiona <strong>Activar cámara</strong> para escanear códigos de barras
-            {burstMode ? ' continuamente en modo ráfaga.' : '.'}
-          </p>
-        </div>
-      )}
-
       {cameraError && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           {cameraError}
         </p>
       )}
 
-      <form onSubmit={handleManualSubmit} className="flex gap-2 pt-1">
+      <form onSubmit={handleManualSubmit} className="flex gap-2">
         <div className="relative flex-1">
           <Keyboard className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
-            placeholder="Ingresar guía manualmente..."
+            placeholder="O escribe la guía..."
             className="w-full rounded-xl border border-slate-300 py-2.5 pl-9 pr-3 text-sm uppercase text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
           />
         </div>
@@ -264,7 +251,7 @@ export default function BarcodeScanner({
           type="submit"
           className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-800"
         >
-          Agregar
+          OK
         </button>
       </form>
     </div>

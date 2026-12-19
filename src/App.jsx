@@ -8,6 +8,7 @@ const SalidaRuta = lazy(() => import('./pages/driver/SalidaRuta'));
 const EntregaForza = lazy(() => import('./pages/driver/EntregaForza'));
 const CierreRuta = lazy(() => import('./pages/driver/CierreRuta'));
 const PanelForza = lazy(() => import('./pages/admin/PanelForza'));
+const CustodiaBodega = lazy(() => import('./pages/admin/CustodiaBodega'));
 const CuadreDiario = lazy(() => import('./pages/admin/CuadreDiario'));
 const Respaldo = lazy(() => import('./pages/admin/Respaldo'));
 
@@ -84,6 +85,14 @@ export default function App() {
               element={
                 <ProtectedRoute allowRoles={['admin']}>
                   <PanelForza />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/custodia"
+              element={
+                <ProtectedRoute allowRoles={['admin']}>
+                  <CustodiaBodega />
                 </ProtectedRoute>
               }
             />

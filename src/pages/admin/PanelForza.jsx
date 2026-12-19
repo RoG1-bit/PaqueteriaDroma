@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
+  FolderDown,
   Image as ImageIcon,
+  LayoutGrid,
   MapPin,
   RefreshCw,
   Search,
   X,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { triggerBrowserDownload } from '../../services/backupService';
@@ -26,6 +31,25 @@ const FILTER_TABS = [
   { id: 'TODOS', label: 'Todos' },
 ];
 
+function sanitizeFilenamePart(value, fallback = 'sin_nombre') {
+  const clean = String(value ?? '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  return clean || fallback;
+}
+
+function buildCleanPhotoFilename(pkg, index = null) {
+  const guia = sanitizeFilenamePart(pkg.guia || pkg.id, 'guia');
+  const receptor = sanitizeFilenamePart(pkg.receptorNombre, 'cliente');
+  const prefix =
+    typeof index === 'number' ? `${String(index + 1).padStart(3, '0')}_` : '';
+  return `${prefix}${guia}_${receptor}.jpg`;
+}
+
 async function downloadFileOrOpen(url, filename) {
   try {
     const res = await fetch(url);
@@ -38,23 +62,26 @@ async function downloadFileOrOpen(url, filename) {
 }
 
 export default function PanelForza() {
-  const { user, demoMode } = useAuth();
+  const { user, profile } = useAuth();
 
   const [paquetes, setPaquetes] = useState([]);
   const [tab, setTab] = useState(ESTADOS_PAQUETE.ENTREGADO_PENDIENTE_FORZA);
+  const [viewMode, setViewMode] = useState('rapido'); // 'rapido' | 'tarjetas'
+  const [activeIndex, setActiveIndex] = useState(0);
   const [search, setSearch] = useState('');
   const [driverFilter, setDriverFilter] = useState('TODOS');
   const [loading, setLoading] = useState(true);
   const [copiedKey, setCopiedKey] = useState('');
   const [busyGuia, setBusyGuia] = useState('');
+  const [exportingFolder, setExportingFolder] = useState(false);
+  const [folderMsg, setFolderMsg] = useState('');
   const [lightbox, setLightbox] = useState(null);
   const [error, setError] = useState('');
 
+  const supportsDirectoryPicker =
+    typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+
   const cargarPaquetes = useCallback(async () => {
-    if (demoMode) {
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     setError('');
     try {
@@ -66,11 +93,41 @@ export default function PanelForza() {
     } finally {
       setLoading(false);
     }
-  }, [demoMode, tab]);
+  }, [tab]);
 
   useEffect(() => {
     cargarPaquetes();
   }, [cargarPaquetes]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [tab, search, driverFilter]);
+
+  const conductores = useMemo(
+    () =>
+      Array.from(
+        new Set(paquetes.map((p) => p.conductorNombre || p.conductorId).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b, 'es')),
+    [paquetes],
+  );
+
+  const filtered = useMemo(() => {
+    return paquetes.filter((p) => {
+      const driver = p.conductorNombre || p.conductorId || '';
+      if (driverFilter !== 'TODOS' && driver !== driverFilter) return false;
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        (p.guia || '').toLowerCase().includes(q) ||
+        (p.receptorNombre || '').toLowerCase().includes(q) ||
+        driver.toLowerCase().includes(q)
+      );
+    });
+  }, [paquetes, driverFilter, search]);
+
+  const clampedIndex = Math.min(activeIndex, Math.max(filtered.length - 1, 0));
+  const currentPkg = filtered[clampedIndex] || null;
+  const hasAnyPhoto = filtered.some((p) => Boolean(p.fotoUrl));
 
   async function copyText(text, key) {
     try {
@@ -82,33 +139,83 @@ export default function PanelForza() {
     }
   }
 
+  async function handleDownloadPhoto(pkg, idx = null) {
+    if (!pkg.fotoUrl) return;
+    await downloadFileOrOpen(pkg.fotoUrl, buildCleanPhotoFilename(pkg, idx));
+  }
+
+  async function handleDownloadSignature(pkg) {
+    if (!pkg.firmaUrl) return;
+    const guia = sanitizeFilenamePart(pkg.guia || pkg.id, 'guia');
+    await downloadFileOrOpen(pkg.firmaUrl, `${guia}_firma.png`);
+  }
+
   async function handleDownloadMedia(pkg) {
-    const guia = pkg.guia || pkg.id;
-    if (pkg.fotoUrl) {
-      await downloadFileOrOpen(pkg.fotoUrl, `${guia}_foto_dui.jpg`);
-    }
-    if (pkg.firmaUrl) {
-      await downloadFileOrOpen(pkg.firmaUrl, `${guia}_firma.png`);
+    await handleDownloadPhoto(pkg);
+    await handleDownloadSignature(pkg);
+  }
+
+  async function handleSaveFolderPc() {
+    if (!supportsDirectoryPicker || !hasAnyPhoto) return;
+    setError('');
+    setFolderMsg('');
+    setExportingFolder(true);
+
+    try {
+      const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      const itemsWithPhoto = filtered.filter((p) => Boolean(p.fotoUrl));
+      let savedCount = 0;
+
+      for (let i = 0; i < itemsWithPhoto.length; i += 1) {
+        const pkg = itemsWithPhoto[i];
+        const filename = buildCleanPhotoFilename(pkg, i);
+        const res = await fetch(pkg.fotoUrl);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        savedCount += 1;
+      }
+
+      setFolderMsg(
+        `Se guardaron ${savedCount} foto(s) ordenadas en la carpeta seleccionada.`,
+      );
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setError(err?.message || 'No se pudieron guardar las fotos en la carpeta.');
+      }
+    } finally {
+      setExportingFolder(false);
     }
   }
 
-  async function handleMarcarLiquidado(pkg) {
+  async function handleMarcarLiquidado(pkg, advanceInRapid = false) {
     const guia = pkg.guia || pkg.id;
     setBusyGuia(guia);
     setError('');
     try {
-      if (!demoMode) {
-        await marcarLiquidadoForza({ guia, adminId: user?.uid });
+      await marcarLiquidadoForza({
+        guia,
+        adminId: user?.uid,
+        adminNombre: profile?.nombre || user?.email || 'Administrador',
+      });
+      if (tab === ESTADOS_PAQUETE.ENTREGADO_PENDIENTE_FORZA) {
+        setPaquetes((prev) => prev.filter((p) => (p.guia || p.id) !== guia));
+        setActiveIndex((idx) => Math.max(Math.min(idx, filtered.length - 2), 0));
+      } else {
+        setPaquetes((prev) =>
+          prev.map((p) =>
+            (p.guia || p.id) === guia
+              ? { ...p, estado: ESTADOS_PAQUETE.LIQUIDADO_FORZA }
+              : p,
+          ),
+        );
+        if (advanceInRapid && clampedIndex < filtered.length - 1) {
+          setActiveIndex((idx) => idx + 1);
+        }
       }
-      setPaquetes((prev) =>
-        tab === ESTADOS_PAQUETE.ENTREGADO_PENDIENTE_FORZA
-          ? prev.filter((p) => (p.guia || p.id) !== guia)
-          : prev.map((p) =>
-              (p.guia || p.id) === guia
-                ? { ...p, estado: ESTADOS_PAQUETE.LIQUIDADO_FORZA }
-                : p,
-            ),
-      );
     } catch (err) {
       setError(err?.message || `No se pudo liquidar la guía ${guia}.`);
     } finally {
@@ -116,60 +223,90 @@ export default function PanelForza() {
     }
   }
 
-  const conductores = Array.from(
-    new Set(paquetes.map((p) => p.conductorNombre || p.conductorId).filter(Boolean)),
-  ).sort((a, b) => a.localeCompare(b, 'es'));
-
-  const filtered = paquetes.filter((p) => {
-    const driver = p.conductorNombre || p.conductorId || '';
-    if (driverFilter !== 'TODOS' && driver !== driverFilter) return false;
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
+  function getMapsUrl(pkg) {
     return (
-      (p.guia || '').toLowerCase().includes(q) ||
-      (p.receptorNombre || '').toLowerCase().includes(q) ||
-      driver.toLowerCase().includes(q)
+      pkg.gps?.mapsUrl ||
+      (typeof pkg.gps?.lat === 'number' && typeof pkg.gps?.lng === 'number'
+        ? `https://www.google.com/maps?q=${pkg.gps.lat},${pkg.gps.lng}`
+        : '')
     );
-  });
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Panel Admin Forza</h1>
-          <p className="text-xs text-slate-500">
-            Copia guía y nombre en un clic, descarga evidencia y marca paquetes
-            liquidados.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-bold text-slate-900">Panel Forza</h1>
+
+        <div className="flex items-center gap-2">
+          {supportsDirectoryPicker && hasAnyPhoto && (
+            <button
+              type="button"
+              disabled={exportingFolder}
+              onClick={handleSaveFolderPc}
+              className="flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 transition hover:bg-blue-100 disabled:opacity-60"
+            >
+              <FolderDown className="h-3.5 w-3.5" />
+              {exportingFolder ? 'Guardando...' : 'Carpeta PC'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={cargarPaquetes}
+            disabled={loading}
+            aria-label="Actualizar"
+            className="rounded-xl border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={cargarPaquetes}
-          disabled={loading}
-          className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Actualizar
-        </button>
       </div>
 
-      {/* Filtros */}
+      {/* Filtros + Selector de vista */}
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap gap-2">
-          {FILTER_TABS.map((item) => (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            {FILTER_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  tab === item.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
             <button
-              key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                tab === item.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              onClick={() => setViewMode('rapido')}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'rapido'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {item.label}
+              <Zap className="h-3.5 w-3.5" />
+              1×1
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setViewMode('tarjetas')}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'tarjetas'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Lista
+            </button>
+          </div>
         </div>
 
         <div className="grid gap-2.5 sm:grid-cols-2">
@@ -198,6 +335,13 @@ export default function PanelForza() {
         </div>
       </div>
 
+      {folderMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{folderMsg}</span>
+        </div>
+      )}
+
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">
           {error}
@@ -210,20 +354,259 @@ export default function PanelForza() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          {demoMode
-            ? 'Sin entregas cargadas en modo vista previa. Conecta Firebase en .env para visualizar entregas reales.'
-            : 'No hay paquetes en esta categoría con los filtros actuales.'}
+          No hay paquetes en esta categoría con los filtros actuales.
         </div>
+      ) : viewMode === 'rapido' && currentPkg ? (
+        /* MODO RÁPIDO 1×1 */
+        (() => {
+          const guia = currentPkg.guia || currentPkg.id;
+          const isLiquidado = currentPkg.estado === ESTADOS_PAQUETE.LIQUIDADO_FORZA;
+          const mapsUrl = getMapsUrl(currentPkg);
+          const progressPct = Math.round(((clampedIndex + 1) / filtered.length) * 100);
+
+          return (
+            <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {/* Barra de progreso y navegación */}
+              <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-700">
+                    Paquete {clampedIndex + 1} de {filtered.length}
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clampedIndex <= 0}
+                      onClick={() => setActiveIndex((i) => Math.max(i - 1, 0))}
+                      className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Anterior
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clampedIndex >= filtered.length - 1}
+                      onClick={() =>
+                        setActiveIndex((i) => Math.min(i + 1, filtered.length - 1))
+                      }
+                      className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      Siguiente
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full bg-blue-600 transition-all duration-200"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-5 p-5">
+                {/* Guía + Receptor con botones grandes de 1 clic */}
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Guía
+                      </p>
+                      <p className="truncate font-mono text-lg font-bold text-slate-900">
+                        {guia}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(guia, `${guia}-rap-guia`)}
+                      className="flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800"
+                    >
+                      {copiedKey === `${guia}-rap-guia` ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          Copiada
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copiar guía
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-3.5">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-blue-700">
+                        Nombre receptor
+                      </p>
+                      <p className="truncate text-lg font-bold text-slate-900">
+                        {currentPkg.receptorNombre || '—'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(currentPkg.receptorNombre, `${guia}-rap-nombre`)
+                      }
+                      className="flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-blue-700"
+                    >
+                      {copiedKey === `${guia}-rap-nombre` ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          Copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copiar nombre
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Metadatos */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>
+                      <strong>{currentPkg.conductorNombre || currentPkg.conductorId}</strong>
+                    </span>
+                    <span>·</span>
+                    <span>
+                      {formatDateTime(currentPkg.fechaEntrega || currentPkg.fechaEntregaISO)}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        isLiquidado
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {isLiquidado ? 'Liquidado Forza' : 'Pendiente Forza'}
+                    </span>
+                  </div>
+
+                  {mapsUrl && (
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                      Ver ubicación GPS <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+
+                {/* Evidencia lado a lado */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Foto paquete + DUI
+                    </p>
+                    {currentPkg.fotoUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightbox({
+                            url: currentPkg.fotoUrl,
+                            title: `${guia} · Foto + DUI`,
+                          })
+                        }
+                        className="w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+                      >
+                        <img
+                          src={currentPkg.fotoUrl}
+                          alt={`Foto ${guia}`}
+                          className="h-52 w-full object-contain"
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex h-52 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400">
+                        <ImageIcon className="mb-1 h-6 w-6" />
+                        Sin foto
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Firma del cliente
+                    </p>
+                    {currentPkg.firmaUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightbox({
+                            url: currentPkg.firmaUrl,
+                            title: `${guia} · Firma`,
+                          })
+                        }
+                        className="w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-2"
+                      >
+                        <img
+                          src={currentPkg.firmaUrl}
+                          alt={`Firma ${guia}`}
+                          className="h-48 w-full object-contain"
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex h-52 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400">
+                        Sin firma
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Fila de acciones */}
+                <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-4">
+                  <button
+                    type="button"
+                    disabled={!currentPkg.fotoUrl}
+                    onClick={() => handleDownloadPhoto(currentPkg)}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    Descargar foto
+                  </button>
+
+                  {currentPkg.firmaUrl && (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSignature(currentPkg)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <Download className="h-4 w-4" />
+                      Descargar firma
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isLiquidado || busyGuia === guia}
+                    onClick={() => handleMarcarLiquidado(currentPkg, true)}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {isLiquidado
+                      ? 'Liquidado'
+                      : busyGuia === guia
+                        ? 'Guardando...'
+                        : 'Liquidar →'}
+                  </button>
+                </div>
+              </div>
+            </article>
+          );
+        })()
       ) : (
+        /* VISTA TARJETAS */
         <div className="grid gap-4 md:grid-cols-2">
           {filtered.map((pkg) => {
             const guia = pkg.guia || pkg.id;
             const isLiquidado = pkg.estado === ESTADOS_PAQUETE.LIQUIDADO_FORZA;
-            const mapsUrl =
-              pkg.gps?.mapsUrl ||
-              (typeof pkg.gps?.lat === 'number' && typeof pkg.gps?.lng === 'number'
-                ? `https://www.google.com/maps?q=${pkg.gps.lat},${pkg.gps.lng}`
-                : '');
+            const mapsUrl = getMapsUrl(pkg);
 
             return (
               <article
@@ -235,7 +618,8 @@ export default function PanelForza() {
                     <div>
                       <p className="font-mono text-base font-bold text-slate-900">{guia}</p>
                       <p className="text-[11px] text-slate-500">
-                        {pkg.proveedor || 'TEMU'} · {pkg.conductorNombre || pkg.conductorId}
+                        {pkg.proveedor || 'FORZA'} ·{' '}
+                        {pkg.conductorNombre || pkg.conductorId}
                       </p>
                     </div>
                     <span

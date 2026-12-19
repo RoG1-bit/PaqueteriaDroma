@@ -5,9 +5,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Home,
   RefreshCw,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import CustodyTimelineModal from '../../components/CustodyTimelineModal';
 import {
   ESTADOS_PAQUETE,
   listarCierresPorFecha,
@@ -16,19 +17,15 @@ import {
 import { getLocalDateKey } from '../../utils/dateHelper';
 
 export default function CuadreDiario() {
-  const { demoMode } = useAuth();
   const [fecha, setFecha] = useState(getLocalDateKey());
   const [paquetes, setPaquetes] = useState([]);
   const [cierres, setCierres] = useState([]);
   const [loading, setLoading] = useState(true);
   const [expandedDriver, setExpandedDriver] = useState('');
   const [error, setError] = useState('');
+  const [historyPkg, setHistoryPkg] = useState(null);
 
   const cargarCuadre = useCallback(async () => {
-    if (demoMode) {
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     setError('');
     try {
@@ -43,11 +40,19 @@ export default function CuadreDiario() {
     } finally {
       setLoading(false);
     }
-  }, [demoMode, fecha]);
+  }, [fecha]);
 
   useEffect(() => {
     cargarCuadre();
   }, [cargarCuadre]);
+
+  const paqueteByGuia = useMemo(() => {
+    const map = new Map();
+    for (const pkg of paquetes) {
+      map.set(pkg.guia || pkg.id, pkg);
+    }
+    return map;
+  }, [paquetes]);
 
   const resumenGlobal = useMemo(() => {
     const salidas = paquetes.length;
@@ -57,17 +62,26 @@ export default function CuadreDiario() {
     const liquidados = paquetes.filter(
       (p) => p.estado === ESTADOS_PAQUETE.LIQUIDADO_FORZA,
     ).length;
-    const devueltos = paquetes.filter(
-      (p) => p.estado === ESTADOS_PAQUETE.DEVUELTO,
+    const entregadosJit = paquetes.filter(
+      (p) => p.estado === ESTADOS_PAQUETE.ENTREGADO_JIT,
+    ).length;
+    const enBodega = paquetes.filter(
+      (p) =>
+        p.estado === ESTADOS_PAQUETE.EN_BODEGA || p.estado === ESTADOS_PAQUETE.DEVUELTO,
+    ).length;
+    const enCustodia = paquetes.filter(
+      (p) => p.estado === ESTADOS_PAQUETE.EN_CUSTODIA_CONDUCTOR,
     ).length;
     const faltantes = paquetes.filter((p) => p.estado === ESTADOS_PAQUETE.EN_RUTA).length;
 
     return {
       salidas,
-      entregados: pendientesForza + liquidados,
+      entregados: pendientesForza + liquidados + entregadosJit,
       pendientesForza,
       liquidados,
-      devueltos,
+      entregadosJit,
+      enBodega,
+      enCustodia,
       faltantes,
     };
   }, [paquetes]);
@@ -83,21 +97,30 @@ export default function CuadreDiario() {
           nombre: pkg.conductorNombre || id,
           salidas: 0,
           entregados: 0,
-          devueltos: 0,
+          enBodega: 0,
+          enCustodia: 0,
           faltantes: 0,
           guiasFaltantes: [],
+          guiasEnCustodia: [],
           cierre: null,
         });
       }
       const row = map.get(id);
       row.salidas += 1;
       if (
+        pkg.estado === ESTADOS_PAQUETE.ENTREGADO_JIT ||
         pkg.estado === ESTADOS_PAQUETE.ENTREGADO_PENDIENTE_FORZA ||
         pkg.estado === ESTADOS_PAQUETE.LIQUIDADO_FORZA
       ) {
         row.entregados += 1;
-      } else if (pkg.estado === ESTADOS_PAQUETE.DEVUELTO) {
-        row.devueltos += 1;
+      } else if (
+        pkg.estado === ESTADOS_PAQUETE.EN_BODEGA ||
+        pkg.estado === ESTADOS_PAQUETE.DEVUELTO
+      ) {
+        row.enBodega += 1;
+      } else if (pkg.estado === ESTADOS_PAQUETE.EN_CUSTODIA_CONDUCTOR) {
+        row.enCustodia += 1;
+        row.guiasEnCustodia.push(pkg.guia || pkg.id);
       } else if (pkg.estado === ESTADOS_PAQUETE.EN_RUTA) {
         row.faltantes += 1;
         row.guiasFaltantes.push(pkg.guia || pkg.id);
@@ -112,9 +135,11 @@ export default function CuadreDiario() {
           nombre: cierre.conductorNombre || id,
           salidas: cierre.totalSalidas || 0,
           entregados: cierre.totalEntregados || 0,
-          devueltos: cierre.totalDevueltos || 0,
+          enBodega: cierre.totalEnBodega ?? cierre.totalDevueltos ?? 0,
+          enCustodia: cierre.totalEnCustodia || 0,
           faltantes: cierre.totalFaltantes || 0,
           guiasFaltantes: cierre.guiasFaltantes || [],
+          guiasEnCustodia: cierre.guiasEnCustodia || [],
           cierre,
         });
       } else {
@@ -129,13 +154,8 @@ export default function CuadreDiario() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Cuadre Diario</h1>
-          <p className="text-xs text-slate-500">
-            Consolidado por conductor: Salidas = Entregados + Devueltos.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-bold text-slate-900">Cuadre Diario</h1>
 
         <div className="flex items-center gap-2">
           <div className="relative">
@@ -151,16 +171,16 @@ export default function CuadreDiario() {
             type="button"
             onClick={cargarCuadre}
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            aria-label="Actualizar"
+            className="rounded-xl border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Actualizar
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
-      {/* KPIs globales */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* KPIs globales (5) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-[11px] font-semibold uppercase text-slate-500">
             Total Salidas
@@ -177,17 +197,28 @@ export default function CuadreDiario() {
             {resumenGlobal.entregados}
           </p>
           <p className="mt-0.5 text-[11px] text-emerald-700">
-            {resumenGlobal.pendientesForza} pend. · {resumenGlobal.liquidados} liq.
+            {resumenGlobal.pendientesForza} pend. · {resumenGlobal.liquidados} liq. ·{' '}
+            {resumenGlobal.entregadosJit} JIT
           </p>
         </div>
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
-          <p className="text-[11px] font-semibold uppercase text-amber-700">Devueltos</p>
-          <p className="mt-1 text-2xl font-bold text-amber-900">
-            {resumenGlobal.devueltos}
+        <div className="rounded-2xl border border-slate-300 bg-slate-100 p-4 shadow-sm">
+          <p className="text-[11px] font-semibold uppercase text-slate-700">
+            En Bodega
+          </p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">
+            {resumenGlobal.enBodega}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-purple-200 bg-purple-50 p-4 shadow-sm">
+          <p className="text-[11px] font-semibold uppercase text-purple-700">
+            En Casa (Cust.)
+          </p>
+          <p className="mt-1 text-2xl font-bold text-purple-900">
+            {resumenGlobal.enCustodia}
           </p>
         </div>
         <div
-          className={`rounded-2xl border p-4 shadow-sm ${
+          className={`col-span-2 rounded-2xl border p-4 shadow-sm lg:col-span-1 ${
             resumenGlobal.faltantes > 0
               ? 'border-red-200 bg-red-50'
               : 'border-slate-200 bg-white'
@@ -227,22 +258,36 @@ export default function CuadreDiario() {
           <p className="p-8 text-center text-xs text-slate-500">Cargando cuadre...</p>
         ) : filasConductores.length === 0 ? (
           <p className="p-8 text-center text-xs text-slate-500">
-            {demoMode
-              ? 'Conecta Firebase en .env para consultar los cuadres diarios reales.'
-              : `No hay movimientos registrados para el ${fecha}.`}
+            No hay movimientos registrados para el {fecha}.
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
             {filasConductores.map((row) => {
               const isExpanded = expandedDriver === row.id;
+              const hasDetails =
+                row.guiasFaltantes.length > 0 || row.guiasEnCustodia.length > 0;
               const badge = row.cierre
                 ? row.cierre.cerradoEnCero
                   ? { label: 'Cerrado en 0', cls: 'bg-emerald-50 text-emerald-700' }
                   : row.cierre.cuadrado && row.faltantes === 0
-                    ? { label: 'Cuadrado', cls: 'bg-emerald-50 text-emerald-700' }
+                    ? {
+                        label:
+                          row.enCustodia > 0
+                            ? `Cuadrado (${row.enCustodia} en casa)`
+                            : 'Cuadrado',
+                        cls:
+                          row.enCustodia > 0
+                            ? 'bg-purple-50 text-purple-800'
+                            : 'bg-emerald-50 text-emerald-700',
+                      }
                     : { label: 'Con faltantes', cls: 'bg-red-50 text-red-700' }
                 : row.faltantes === 0
-                  ? { label: 'Cuadrado (sin cierre)', cls: 'bg-blue-50 text-blue-700' }
+                  ? row.enCustodia > 0
+                    ? {
+                        label: `${row.enCustodia} en casa (sin cierre)`,
+                        cls: 'bg-purple-50 text-purple-800',
+                      }
+                    : { label: 'Cuadrado (sin cierre)', cls: 'bg-blue-50 text-blue-700' }
                   : { label: 'Pendiente cierre', cls: 'bg-amber-50 text-amber-800' };
 
               return (
@@ -254,7 +299,11 @@ export default function CuadreDiario() {
                         className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}
                       >
                         {row.faltantes === 0 ? (
-                          <CheckCircle2 className="h-3 w-3" />
+                          row.enCustodia > 0 ? (
+                            <Home className="h-3 w-3" />
+                          ) : (
+                            <CheckCircle2 className="h-3 w-3" />
+                          )
                         ) : (
                           <AlertTriangle className="h-3 w-3" />
                         )}
@@ -262,7 +311,7 @@ export default function CuadreDiario() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-4 text-center text-xs">
+                    <div className="flex flex-wrap items-center gap-3.5 text-center text-xs sm:gap-4">
                       <div>
                         <p className="text-[10px] uppercase text-slate-400">Salidas</p>
                         <p className="font-bold text-slate-900">{row.salidas}</p>
@@ -272,20 +321,24 @@ export default function CuadreDiario() {
                         <p className="font-bold text-emerald-700">{row.entregados}</p>
                       </div>
                       <div>
-                        <p className="text-[10px] uppercase text-amber-600">Devuel.</p>
-                        <p className="font-bold text-amber-700">{row.devueltos}</p>
+                        <p className="text-[10px] uppercase text-slate-600">Bodega</p>
+                        <p className="font-bold text-slate-800">{row.enBodega}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase text-purple-700">En Casa</p>
+                        <p className="font-bold text-purple-800">{row.enCustodia}</p>
                       </div>
                       <div>
                         <p className="text-[10px] uppercase text-red-600">Falt.</p>
                         <p className="font-bold text-red-700">{row.faltantes}</p>
                       </div>
 
-                      {row.guiasFaltantes.length > 0 && (
+                      {hasDetails && (
                         <button
                           type="button"
                           onClick={() => setExpandedDriver(isExpanded ? '' : row.id)}
                           className="rounded-lg border border-slate-200 p-1 text-slate-500 hover:bg-slate-50"
-                          title="Ver guías faltantes"
+                          title="Ver detalle de guías"
                         >
                           {isExpanded ? (
                             <ChevronUp className="h-4 w-4" />
@@ -297,21 +350,55 @@ export default function CuadreDiario() {
                     </div>
                   </div>
 
-                  {isExpanded && row.guiasFaltantes.length > 0 && (
-                    <div className="mt-3 rounded-xl border border-red-100 bg-red-50/70 p-3">
-                      <p className="mb-1.5 text-[11px] font-semibold text-red-700">
-                        Guías pendientes / faltantes ({row.guiasFaltantes.length}):
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {row.guiasFaltantes.map((g) => (
-                          <span
-                            key={g}
-                            className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-red-800 shadow-xs"
-                          >
-                            {g}
-                          </span>
-                        ))}
-                      </div>
+                  {isExpanded && hasDetails && (
+                    <div className="mt-3 space-y-2.5">
+                      {row.guiasFaltantes.length > 0 && (
+                        <div className="rounded-xl border border-red-100 bg-red-50/70 p-3">
+                          <p className="mb-1.5 text-[11px] font-semibold text-red-700">
+                            Guías faltantes / En ruta ({row.guiasFaltantes.length}):
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {row.guiasFaltantes.map((g) => {
+                              const pkg = paqueteByGuia.get(g);
+                              return (
+                                <button
+                                  key={g}
+                                  type="button"
+                                  onClick={() => pkg && setHistoryPkg(pkg)}
+                                  className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-red-800 shadow-xs hover:bg-red-100"
+                                  title="Ver historial de custodia"
+                                >
+                                  {g}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {row.guiasEnCustodia.length > 0 && (
+                        <div className="rounded-xl border border-purple-200 bg-purple-50/70 p-3">
+                          <p className="mb-1.5 text-[11px] font-semibold text-purple-800">
+                            Guías en custodia (Casa / Vehículo: {row.guiasEnCustodia.length}):
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {row.guiasEnCustodia.map((g) => {
+                              const pkg = paqueteByGuia.get(g);
+                              return (
+                                <button
+                                  key={g}
+                                  type="button"
+                                  onClick={() => pkg && setHistoryPkg(pkg)}
+                                  className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-purple-900 shadow-xs hover:bg-purple-100"
+                                  title="Ver historial de custodia"
+                                >
+                                  {g}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -320,6 +407,11 @@ export default function CuadreDiario() {
           </div>
         )}
       </section>
+
+      <CustodyTimelineModal
+        paquete={historyPkg}
+        onClose={() => setHistoryPkg(null)}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ export default function SignaturePad({ onChange, onClear, resetSignal = 0 }) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
   const hasInkRef = useRef(false);
+  const strokesRef = useRef([]);
   const [hasInk, setHasInk] = useState(false);
 
   const setupCanvas = useCallback(() => {
@@ -28,6 +29,7 @@ export default function SignaturePad({ onChange, onClear, resetSignal = 0 }) {
     ctx.lineJoin = 'round';
 
     hasInkRef.current = false;
+    strokesRef.current = [];
     setHasInk(false);
   }, []);
 
@@ -38,9 +40,15 @@ export default function SignaturePad({ onChange, onClear, resetSignal = 0 }) {
   function getPoint(e) {
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const w = Math.max(rect.width, 1);
+    const h = Math.max(rect.height, 1);
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x,
+      y,
+      nx: Number(Math.min(Math.max(x / w, 0), 1).toFixed(4)),
+      ny: Number(Math.min(Math.max(y / h, 0), 1).toFixed(4)),
     };
   }
 
@@ -53,6 +61,7 @@ export default function SignaturePad({ onChange, onClear, resetSignal = 0 }) {
     const pt = getPoint(e);
     ctx.beginPath();
     ctx.moveTo(pt.x, pt.y);
+    strokesRef.current.push([{ x: pt.nx, y: pt.ny }]);
     drawingRef.current = true;
   }
 
@@ -63,6 +72,10 @@ export default function SignaturePad({ onChange, onClear, resetSignal = 0 }) {
     const pt = getPoint(e);
     ctx.lineTo(pt.x, pt.y);
     ctx.stroke();
+    const activeStroke = strokesRef.current[strokesRef.current.length - 1];
+    if (activeStroke) {
+      activeStroke.push({ x: pt.nx, y: pt.ny });
+    }
     if (!hasInkRef.current) {
       hasInkRef.current = true;
       setHasInk(true);
@@ -74,16 +87,17 @@ export default function SignaturePad({ onChange, onClear, resetSignal = 0 }) {
     drawingRef.current = false;
     if (!hasInkRef.current || !canvasRef.current) return;
 
+    const strokesSnapshot = strokesRef.current.map((stroke) => stroke.map((p) => ({ ...p })));
     canvasRef.current.toBlob((blob) => {
       if (blob) {
-        onChange?.(blob);
+        onChange?.(blob, strokesSnapshot);
       }
     }, 'image/png');
   }
 
   function handleClear() {
     setupCanvas();
-    onChange?.(null);
+    onChange?.(null, []);
     onClear?.();
   }
 

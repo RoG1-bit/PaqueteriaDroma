@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
 import {
   buildCsvContent,
   generateWeeklyBackupZip,
@@ -16,8 +15,6 @@ import { listarPaquetesPorRangoFechas } from '../../services/paquetesService';
 import { getDaysAgoDateKey, getLocalDateKey } from '../../utils/dateHelper';
 
 export default function Respaldo() {
-  const { demoMode } = useAuth();
-
   const [fechaInicio, setFechaInicio] = useState(getDaysAgoDateKey(7));
   const [fechaFin, setFechaFin] = useState(getLocalDateKey());
   const [conductorFilter, setConductorFilter] = useState('TODOS');
@@ -39,13 +36,6 @@ export default function Respaldo() {
 
     setError('');
     setResultMsg(null);
-
-    if (demoMode) {
-      setPaquetes([]);
-      setConsultado(true);
-      return;
-    }
-
     setLoading(true);
     try {
       const data = await listarPaquetesPorRangoFechas(fechaInicio, fechaFin);
@@ -126,14 +116,7 @@ export default function Respaldo() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">Respaldo Semanal</h1>
-        <p className="text-xs text-slate-500">
-          Descarga un archivo <strong>.ZIP</strong> con fotos organizadas por{' '}
-          <code>fecha/conductor/</code> y un <strong>.CSV</strong> con enlace de Google
-          Maps.
-        </p>
-      </div>
+      <h1 className="text-lg font-bold text-slate-900">Respaldo</h1>
 
       <form
         onSubmit={handleConsultar}
@@ -228,6 +211,9 @@ export default function Respaldo() {
             >
               <option value="TODOS">Todos los estados</option>
               <option value="EN_RUTA">En ruta</option>
+              <option value="EN_BODEGA">En bodega</option>
+              <option value="EN_CUSTODIA_CONDUCTOR">En casa / custodia</option>
+              <option value="ENTREGADO_JIT">Entregado (JIT)</option>
               <option value="ENTREGADO_PENDIENTE_FORZA">Entregado pendiente</option>
               <option value="LIQUIDADO_FORZA">Liquidado Forza</option>
               <option value="DEVUELTO">Devuelto</option>
@@ -292,9 +278,7 @@ export default function Respaldo() {
 
           {filtered.length === 0 && (
             <p className="text-center text-xs text-slate-500">
-              {demoMode
-                ? 'Conecta Firebase en .env para generar respaldos reales desde Firestore y Storage.'
-                : 'No hay registros en el rango seleccionado.'}
+              No hay registros en el rango seleccionado.
             </p>
           )}
         </section>

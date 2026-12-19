@@ -8,6 +8,31 @@ import {
 } from '../services/authService';
 
 const AuthContext = createContext(null);
+const DEMO_ROLE_STORAGE_KEY = 'paquetes_demo_role';
+
+function buildDemoSession(rol = 'conductor', driverNumber = 1) {
+  const isAdmin = rol === 'admin';
+  const uid = isAdmin ? 'demo-admin' : `demo-conductor-${driverNumber}`;
+  const nombre = isAdmin
+    ? 'Administrador (Demo)'
+    : driverNumber === 1
+      ? 'Carlos Mendoza (Demo)'
+      : `Conductor ${driverNumber} (Demo)`;
+
+  return {
+    user: {
+      uid,
+      email: isAdmin ? 'admin@demo.local' : `conductor${driverNumber}@demo.local`,
+    },
+    profile: {
+      id: uid,
+      nombre,
+      rol: isAdmin ? 'admin' : 'conductor',
+      unidad: isAdmin ? 'Central' : `Unidad ${String(driverNumber).padStart(2, '0')}`,
+      isDemo: true,
+    },
+  };
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -17,6 +42,17 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
+      try {
+        const savedRole = sessionStorage.getItem(DEMO_ROLE_STORAGE_KEY);
+        if (savedRole === 'admin' || savedRole === 'conductor') {
+          const session = buildDemoSession(savedRole, 1);
+          setDemoMode(true);
+          setUser(session.user);
+          setProfile(session.profile);
+        }
+      } catch {
+        // Ignorar si sessionStorage no está disponible
+      }
       setLoading(false);
       return undefined;
     }
@@ -66,6 +102,11 @@ export function AuthProvider({ children }) {
 
   async function logout() {
     if (demoMode) {
+      try {
+        sessionStorage.removeItem(DEMO_ROLE_STORAGE_KEY);
+      } catch {
+        // Ignorar si sessionStorage no está disponible
+      }
       setDemoMode(false);
       setUser(null);
       setProfile(null);
@@ -75,24 +116,27 @@ export function AuthProvider({ children }) {
   }
 
   /**
-   * Permite previsualizar y probar las pantallas localmente cuando aún no se configura .env.
+   * Permite previsualizar y probar las pantallas localmente con persistencia en IndexedDB.
    */
   function enterDemoMode(rol = 'conductor', driverNumber = 1) {
     if (isFirebaseConfigured) return;
-    const isAdmin = rol === 'admin';
-    const uid = isAdmin ? 'demo-admin' : `demo-conductor-${driverNumber}`;
+    const normalizedRole = rol === 'admin' ? 'admin' : 'conductor';
+    const session = buildDemoSession(normalizedRole, driverNumber);
+    try {
+      sessionStorage.setItem(DEMO_ROLE_STORAGE_KEY, normalizedRole);
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
     setDemoMode(true);
-    setUser({
-      uid,
-      email: isAdmin ? 'admin@demo.local' : `conductor${driverNumber}@demo.local`,
-    });
-    setProfile({
-      id: uid,
-      nombre: isAdmin ? 'Administrador (Demo)' : `Conductor ${driverNumber} (Demo)`,
-      rol: isAdmin ? 'admin' : 'conductor',
-      unidad: isAdmin ? 'Central' : `Unidad ${String(driverNumber).padStart(2, '0')}`,
-      isDemo: true,
-    });
+    setUser(session.user);
+    setProfile(session.profile);
+  }
+
+  function switchDemoRole() {
+    if (isFirebaseConfigured || !demoMode) return null;
+    const nextRole = profile?.rol === 'admin' ? 'conductor' : 'admin';
+    enterDemoMode(nextRole, 1);
+    return nextRole;
   }
 
   const value = {
@@ -106,6 +150,7 @@ export function AuthProvider({ children }) {
     login,
     logout,
     enterDemoMode,
+    switchDemoRole,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
