@@ -1,0 +1,14 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /evidencias/{fecha}/{conductorId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && (request.auth.uid == conductorId ||
+            firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.rol == 'admin')
+        && request.resource.size < 2 * 1024 * 1024
+        && (request.resource.contentType.matches('image/jpeg') ||
+            request.resource.contentType.matches('image/png'));
+    }
+  }
+}
